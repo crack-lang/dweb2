@@ -1,3 +1,5 @@
+// Serving code should provide a SLIMP_API constant defining the path to the
+// slimp API on the local server (usually $PREFIX/slimp/api).
 
 // wraps an ajax callback, evaluates the JSON expression and holds
 // user data.
@@ -110,7 +112,7 @@ function processPollResponse(info) {
 
     // Send any needed acks.
     if (acks.length) {
-        ajaxPostJSON('/slimp/api', acks, processPollResponse, {});
+        ajaxPostJSON(SLIMP_API, acks, processPollResponse, {});
     } else {
         setTimeout(pollServer, 1000);
     }
@@ -118,7 +120,7 @@ function processPollResponse(info) {
 
 function pollServer() {
     console.log('polling');
-    $.ajax({url: '/slimp/api',
+    $.ajax({url: SLIMP_API,
            type: 'GET',
            timeout: 60000,
            dataType: 'json',
@@ -138,7 +140,7 @@ function messageSendCallback(info) {
 function sendPressed() {
     var entry = $('#entry');
     var messageText = entry.val();
-    ajaxPostJSON('/slimp/api',
+    ajaxPostJSON(SLIMP_API,
                  [{to: 'lobby', type: 'text', content: messageText}],
                  messageSendCallback,
                  {message: messageText}
