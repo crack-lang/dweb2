@@ -1,0 +1,156 @@
+## High-level funcs.  Unlike httpd_funcs, these make general assumptions about
+## dweb infrastructure and configuration.
+
+import crack.cont.array Array;
+import crack.fs makePath, Path;
+import crack.functor Functor2;
+import crack.http.core Request, RequestHandler;
+import crack.io cerr, FStr;
+import crack.lang Exception;
+import crack.strutil StringArray;
+import crash.crash eval, parseString, Block, Builtin, EvalContext, LexCtx,
+    Obj, ObjOf, ParmInfo, SimpleValue, Value;
+import crash.types IntObj;
+import .html makeJQuery, prefix, HTMLFormatter, Raw, RequestHelper;
+
+@import crack.ann cvars, impl;
+@import crash.ann function;
+
+class MarkdownDoc @impl RequestHandler {
+    Path path;
+    String title;
+
+    oper init(Path path, String title) : path = path, title = title {}
+
+    oper init(String filename, String title) :
+        path = makePath(filename),
+        title = title {
+    }
+
+    bool oper call(Request req) {
+        r := RequestHelper(req, '/error');
+        out := HTMLFormatter();
+        out `<div id="docpane"><div id="contents">Rendering...</div></div>`;
+        r.parcelAttrs = Raw('onload="onload()"');
+        contents := path.readAll();
+        scripts := Raw(
+            FStr() I`<script src="$prefix/static/marked.min.js">\
+                     </script>\
+                     <script type="text/javascript"\
+                     src="$prefix/static/purify.min.js"></script>\
+                     <pre id="rawContents" hidden>$contents</pre>` +
+            makeJQuery('dwiki.js')
+        );
+
+
+        r.reply(title, out.getRaw(), scripts);
+        return true;
+    }
+}
+
+@function MarkdownDoc makeMarkdownDoc(Object path, String title) {
+    if (p := Path.cast(path, null))
+        return MarkdownDoc(p, title);
+    else if (p := String.cast(path, null))
+        return MarkdownDoc(p, title);
+    else
+        throw Exception(
+            FStr() `Markdown doc path must be Path or String, (got $(
+                    path.class.name)`
+        );
+}
+
+# Path matchers handle the request if appropriate and return true if they've
+# done so.
+alias PathMatcher = Functor2[bool, Path, Request];
+
+class DocTree @impl RequestHandler {
+    Path root;
+
+    Array[PathMatcher] pathMatchers = {};
+
+    oper init(Path root) : root = root {}
+
+    ## Normalize a path (fix '..' and '.').
+    @static StringArray __normalize(StringArray path) {
+        StringArray result = {};
+        for (segment :in path) {
+            if (segment == '..') {
+                if (result)
+                    result.delete(-1);
+            } else if (segment != '.') {
+                result.append(segment);
+            }
+        }
+        return result;
+    }
+
+    bool oper call(Request req) {
+        path := root/__normalize(req.getParsedPath()).join('/');
+
+        if (!path.isDir()) {
+            for (matcher :in pathMatchers) {
+                if (matcher(path, req))
+                    return true;
+            }
+        }
+        return false;
+    }
+}
+
+alias DocTreeObj = ObjOf[DocTree];
+
+## Extension matchers check to see if the path matches the designated
+## extension, if it does they invoke the block in the provided context.  The
+## block ie expected to return a RequestHandler which is then invoked to
+## finish processing the request.  The value of the request handler is
+## returned, so it is possible for the handler itself to pass on, as well.
+class ExtensionMatcher @impl PathMatcher {
+    @cvars {
+        String ext;
+        EvalContext ctx;
+        Block block;
+    }
+
+    bool oper call(Path path, Request req) {
+        if (path.getName().endsWith(ext)) {
+            lexCtx := LexCtx();
+            lexCtx.define('1', SimpleValue(path));
+            handler := RequestHandler.cast(ctx.eval(lexCtx, block));
+            return handler(req);
+        } else {
+            return false;
+        }
+    }
+}
+
+## Create a document tree.
+##
+## The second argument is a block that allows you to configure the tree.
+@function(ctx) DocTreeObj makeDocTree(String path, String block) {
+    inst := DocTree(makePath(path));
+
+    @function(DocTree, ctx) int extensionMatcher(String extension, String block) {
+        # Add an extension matcher, copying the current context to provide a
+        # lexical context snapshot for the matcher.
+        self.pathMatchers.append(ExtensionMatcher(extension,
+                                                  EvalContext(ctx),
+                                                  parseString(block)
+                                                  )
+                                 );
+        return 0;
+    }
+
+    result := DocTreeObj(inst);
+    result.define('extensionMatcher', extensionMatcher(inst));
+
+    # Evaluate the block.
+    ctx.eval(LexCtx(null, result.vars.clone()), parseString(block));
+
+    return result;
+}
+
+void init(EvalContext ctx) {
+    ctx.define('MarkdownDoc', makeMarkdownDoc());
+    ctx.define('DocTree', makeDocTree());
+}

@@ -22,6 +22,7 @@ import .blog makeBlog, Blog;
 import .data Bookmark, Data;
 import .dwiki WikiRoot;
 import .globals crashCtx, eventManager, poller;
+import .hlfuncs hlFuncsInit = init;
 import .html prefix, u, HTMLFormatter, Raw, RequestHelper;
 import .httpd addServer;
 import .login DWebLoginHandler;
@@ -113,6 +114,7 @@ disp := PathDispatcher();
 crashCtx.define('disp', wrapPathDispatcher(disp));
 
 httpdInit(crashCtx);
+hlFuncsInit(crashCtx);
 
 port := (argv.count() > 1) ? parseInt(argv[1]) : 9191;
 prefix = (argv.count() > 2) ? argv[2] : '/dweb';
