@@ -2,12 +2,12 @@
 import crack.ascii strip, wsplit;
 import crack.cont.hashmap HashMap;
 import crack.enc.base64 altEncode;
-import crack.fs makePath, Path;
+import crack.fs cwd, makePath, Path;
 import crack.functor Functor1;
 import crack.http.auth AuthHandler, AuthInfo, User;
 import crack.http.core Request, RequestHandler;
 import crack.http.util MethodHandler, PathDispatcher, PostDataCollector, PostHandler;
-import crack.io cerr, FStr, StringWriter;
+import crack.io cerr, cout, FStr, StringWriter;
 import crack.lang Buffer, Exception;
 import crack.process Process, ProcessHandlerImpl, CRK_PIPE_STDOUT,
     CRK_PROC_EXITED;
@@ -16,7 +16,7 @@ import crack.strutil split, StringArray;
 import .data Data;
 import .html encodeForHTML, makeJQuery, prefix, u, HTMLFormatter, Raw, RequestHelper;
 
-@import crack.ann assert, cvars, impl;
+@import crack.ann assert, cvars, impl, SCOPE_NAME;
 
 # Store clipboards in memory per user.
 perUser := HashMap[String, String]();
@@ -131,6 +131,14 @@ class Mercurial {
         return this;
     }
 
+    String __cmdWithOutput(StringArray argv, String action) {
+        proc := Process(argv, CRK_PIPE_STDOUT);
+        result := proc.getStdOut();
+        if (proc.getReturnCode())
+            throw Exception('Error ' + action);
+        return result;
+    }
+
     String __getHGRCCommon() {
         return FStr() `[ui]\nusername = $user\n`;
     }
@@ -164,10 +172,23 @@ class Mercurial {
         return this;
     }
 
+    Mercurial __push(StringArray command, String location) {
+        proc := Process(command, CRK_PIPE_STDOUT);
+        errorOk := false;
+        for (line :in split(proc.getStdOut(), '\n')) {
+            cout `$line\n`;
+            if (line == 'no changes found')
+                errorOk = true;
+        }
+        if (!errorOk && proc.getReturnCode())
+            throw Exception('Error pushing to default repo');
+        return this;
+    }
+
     Mercurial push(Path dest) {
-        return __cmd(StringArray!['hg', 'push', '-R', repo.getFullName(),
-                                  dest.getFullName()],
-                     'pushing changes');
+        return __push(StringArray!['hg', 'push', '-R', repo.getFullName(),
+                                   dest.getFullName()],
+                      dest.getFullName());
     }
 
     ## Add the file identified by 'path' for checkin.
@@ -191,6 +212,32 @@ class Mercurial {
     Mercurial up(String rev) {
         return __cmd(StringArray!['hg', '-R', repo.getFullName(), 'up', rev],
                      'updating');
+    }
+
+    Mercurial pull() {
+        return __cmd(StringArray!['hg', '-R', repo.getFullName(), 'pull'],
+                     'pulling from default repo');
+    }
+
+    Mercurial push() {
+        return __push(StringArray!['hg', '-R', repo.getFullName(), 'push'],
+                      'default repo');
+    }
+
+    ## Returns the default repository location.
+    String getDefaultRepo() {
+        output := __cmdWithOutput(
+            StringArray!['hg', '-R', repo.getFullName(), 'paths'],
+            'getting mercurial paths',
+        );
+        for (line :in split(output, '\n')) {
+            cerr `$line\n`;
+            words := wsplit(line);
+            if (words[0] == 'default')
+                return words[2];
+        }
+
+        throw Exception('Default repo not found!');
     }
 
     ## Return the parent revision of the current worktree.
@@ -473,4 +520,29 @@ RequestHandler registerAll() {
     disp['get'] = MethodHandler('GET', get);
     disp['post'] = PostHandler(post);
     return disp;
+}
+
+if (@SCOPE_NAME == '.main') {
+    import crack.sys argv, env, exit;
+
+    void usage() {
+        cerr `$(argv[0]) push|pull`;
+    }
+
+    if (argv.count() < 2 || argv[1] == 'help') {
+        usage();
+        exit(1);
+    }
+
+    repo := Mercurial(cwd, env['USER']);
+
+    if (argv[1] == 'pull') {
+        repo.pull();
+    } else if (argv[1] == 'push') {
+        repo.push();
+        Mercurial(makePath(repo.getDefaultRepo()), env['USER']).up();
+    } else {
+        usage();
+        exit(1);
+    }
 }
