@@ -7,6 +7,7 @@ import crack.functor Functor2;
 import crack.http.core Request, RequestHandler;
 import crack.io cerr, FStr;
 import crack.lang Exception;
+import crack.process Process, CRK_PIPE_STDOUT;
 import crack.strutil StringArray;
 import crash.crash eval, parseString, Block, Builtin, EvalContext, LexCtx,
     Obj, ObjOf, ParmInfo, SimpleValue, Value;
@@ -56,6 +57,39 @@ class MarkdownDoc @impl RequestHandler {
     else
         throw Exception(
             FStr() `Markdown doc path must be Path or String, (got $(
+                    path.class.name)`
+        );
+}
+
+class CGIDoc @impl RequestHandler {
+    Path path;
+    String title;
+
+    oper init(Path path, String title) : path = path, title = title {}
+
+    oper init(String filename, String title) :
+        path = makePath(filename),
+        title = title {
+    }
+
+    bool oper call(Request req) {
+        r := RequestHelper(req, '/error');
+        contents := Process(StringArray![path.getFullName()],
+                            CRK_PIPE_STDOUT
+                            ).getStdOut();
+        r.reply(title, Raw(contents));
+        return true;
+    }
+}
+
+@function CGIDoc makeCGIDoc(Object path, String title) {
+    if (p := Path.cast(path, null))
+        return CGIDoc(p, title);
+    else if (p := String.cast(path, null))
+        return CGIDoc(p, title);
+    else
+        throw Exception(
+            FStr() `CGI doc path must be Path or String, (got $(
                     path.class.name)`
         );
 }
@@ -152,5 +186,6 @@ class ExtensionMatcher @impl PathMatcher {
 
 void init(EvalContext ctx) {
     ctx.define('MarkdownDoc', makeMarkdownDoc());
+    ctx.define('CGIDoc', makeCGIDoc());
     ctx.define('DocTree', makeDocTree());
 }
