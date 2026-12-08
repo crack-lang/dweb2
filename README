@@ -5,6 +5,7 @@ Problems
 The server pretty much needs to be rooted at /dweb (see authdb.crk) because
 all of the redirects are hard-coded to do this.
 
+This project is not operated by or associated with Google LLC.
 
 Setup
 -----
